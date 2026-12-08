@@ -5,6 +5,46 @@
       <p>{{ t('orders.description') }}</p>
     </div>
 
+    <!-- Submitted restocking orders: independent of the 4 filters and of the orders table state -->
+    <div class="card">
+      <div class="card-header">
+        <h3 class="card-title">{{ t('orders.submittedOrders.title') }} ({{ submittedOrders.length }})</h3>
+      </div>
+      <div v-if="submittedLoading" class="loading">{{ t('common.loading') }}</div>
+      <div v-else-if="submittedError" class="error">{{ submittedError }}</div>
+      <div v-else-if="submittedOrders.length === 0" class="submitted-empty">{{ t('orders.submittedOrders.empty') }}</div>
+      <div v-else class="table-container">
+        <table class="orders-table">
+          <thead>
+            <tr>
+              <th class="col-order-number">{{ t('orders.submittedOrders.orderNumber') }}</th>
+              <th class="col-sub-items">{{ t('orders.submittedOrders.items') }}</th>
+              <th class="col-value">{{ t('orders.submittedOrders.totalCost') }}</th>
+              <th class="col-date">{{ t('orders.submittedOrders.submittedAt') }}</th>
+              <th class="col-date">{{ t('orders.submittedOrders.leadTime') }}</th>
+              <th class="col-date">{{ t('orders.submittedOrders.expectedDelivery') }}</th>
+              <th class="col-status">{{ t('orders.submittedOrders.status') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="order in submittedOrders" :key="order.id">
+              <td class="col-order-number"><strong>{{ order.order_number }}</strong></td>
+              <td class="col-sub-items">
+                <div v-for="item in order.items" :key="item.sku" class="sub-item">{{ item.sku }} x {{ item.quantity }}</div>
+              </td>
+              <td class="col-value"><strong>{{ currencySymbol }}{{ Number(order.total_cost).toLocaleString() }}</strong></td>
+              <td class="col-date">{{ formatDate(order.submitted_at) }}</td>
+              <td class="col-date">{{ t('orders.submittedOrders.days', { count: order.lead_time_days }) }}</td>
+              <td class="col-date">{{ formatDate(order.expected_delivery) }}</td>
+              <td class="col-status">
+                <span :class="['badge', submittedStatusClass(order.status)]">{{ order.status }}</span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
     <div v-if="loading" class="loading">{{ t('common.loading') }}</div>
     <div v-else-if="error" class="error">{{ error }}</div>
     <div v-else>
@@ -96,6 +136,32 @@ export default {
     const error = ref(null)
     const orders = ref([])
 
+    // Submitted orders load once, separately from the filtered orders, so a
+    // failure here never affects the main orders table.
+    const submittedOrders = ref([])
+    const submittedLoading = ref(true)
+    const submittedError = ref(null)
+
+    const loadSubmittedOrders = async () => {
+      try {
+        submittedOrders.value = await api.getSubmittedOrders()
+      } catch (err) {
+        submittedError.value = t('orders.submittedOrders.loadFailed')
+        console.error('Submitted orders load error:', err)
+      } finally {
+        submittedLoading.value = false
+      }
+    }
+
+    // Unknown statuses fall back to info; exact status strings come from the backend.
+    const submittedStatusClass = (status) => {
+      const s = String(status || '').toLowerCase()
+      if (s === 'delivered') return 'success'
+      if (s === 'cancelled' || s === 'canceled') return 'danger'
+      if (s === 'pending' || s === 'processing') return 'warning'
+      return 'info'
+    }
+
     // Use shared filters
     const {
       selectedPeriod,
@@ -146,14 +212,20 @@ export default {
     const formatDate = (dateString) => {
       const { currentLocale } = useI18n()
       const locale = currentLocale.value === 'ja' ? 'ja-JP' : 'en-US'
-      return new Date(dateString).toLocaleDateString(locale, {
+      // Guard against missing/invalid dates (e.g. an incomplete submitted order)
+      const date = new Date(dateString)
+      if (isNaN(date.getTime())) return dateString || ''
+      return date.toLocaleDateString(locale, {
         year: 'numeric',
         month: 'short',
         day: 'numeric'
       })
     }
 
-    onMounted(loadOrders)
+    onMounted(() => {
+      loadOrders()
+      loadSubmittedOrders()
+    })
 
     return {
       t,
@@ -163,6 +235,10 @@ export default {
       getOrdersByStatus,
       getOrderStatusClass,
       formatDate,
+      submittedOrders,
+      submittedLoading,
+      submittedError,
+      submittedStatusClass,
       currencySymbol,
       translateProductName,
       translateCustomerName
@@ -201,6 +277,21 @@ export default {
 
 .col-value {
   width: 120px;
+}
+
+.col-sub-items {
+  width: 180px;
+}
+
+.sub-item {
+  font-size: 0.875rem;
+  color: #0f172a;
+}
+
+.submitted-empty {
+  padding: 2rem;
+  text-align: center;
+  color: #64748b;
 }
 
 /* Items details styling */
